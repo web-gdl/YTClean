@@ -105,25 +105,70 @@ object RokuCast {
             .show()
     }
 
+    /** Cómo reproducir el vídeo en la Roku. */
+    private enum class Mode { YT_CLEAN, YOUTUBE, DIRECT }
+
+    /** Roku en las que ya se encontró YT Clean (durante esta sesión de la app). */
+    private val withYtClean = HashSet<String>()
+    private var checking = false
+
     private fun chooseMode(activity: AppCompatActivity, device: RokuDevice, item: VideoItem, info: StreamInfo?) {
-        MaterialAlertDialogBuilder(activity)
-            .setTitle("Ver en ${device.name}")
-            .setItems(
-                arrayOf(
-                    "En la app de YouTube de la Roku (recomendado; entra como invitado y puede mostrar anuncios)",
-                    "Sin anuncios, con el reproductor de la Roku (experimental, calidad 360p)",
-                ),
-            ) { _, which -> send(activity, device, item, info, adFree = which == 1) }
-            .show()
+        if (checking) return
+        checking = true
+        if (device.ip !in withYtClean) VideoActions.toast(activity, "Comprobando ${device.name}…")
+        activity.lifecycleScope.launch {
+            // Si la Roku tiene YT Clean para Roku, es la mejor opción: sin anuncios.
+            val ytClean = try {
+                device.ip in withYtClean || withContext(Dispatchers.IO) { Roku.hasYtClean(activity, device.ip) }
+            } finally {
+                // También si la pantalla se cierra a medias: si no, ningún toque volvería a funcionar.
+                checking = false
+            }
+            if (ytClean) withYtClean += device.ip
+            val modes = buildList {
+                if (ytClean) add(Mode.YT_CLEAN)
+                add(Mode.YOUTUBE)
+                add(Mode.DIRECT)
+            }
+            val labels = modes.map { mode ->
+                when (mode) {
+                    Mode.YT_CLEAN -> "En YT Clean de la Roku (recomendado: sin anuncios)"
+                    Mode.YOUTUBE -> if (ytClean) {
+                        "En la app de YouTube de la Roku (entra como invitado y puede mostrar anuncios)"
+                    } else {
+                        "En la app de YouTube de la Roku (recomendado; entra como invitado y puede mostrar anuncios)"
+                    }
+                    Mode.DIRECT -> "Sin anuncios, con el reproductor de la Roku (experimental, calidad 360p)"
+                }
+            }
+            MaterialAlertDialogBuilder(activity)
+                .setTitle("Ver en ${device.name}")
+                .setItems(labels.toTypedArray()) { _, which -> send(activity, device, item, info, modes[which]) }
+                .show()
+        }
     }
 
-    private fun send(activity: AppCompatActivity, device: RokuDevice, item: VideoItem, known: StreamInfo?, adFree: Boolean) {
+    private fun send(activity: AppCompatActivity, device: RokuDevice, item: VideoItem, known: StreamInfo?, mode: Mode) {
         VideoActions.toast(activity, "Enviando a ${device.name}…")
+        // Si es el vídeo que suena en el teléfono, la tele sigue desde el mismo punto
+        // (salvo en directos o si ya casi terminó).
+        val manager = PlaybackManager.get(activity)
+        val player = manager.player
+        val startSeconds = if (manager.state.value.current?.url == item.url && !player.isCurrentMediaItemLive) {
+            val position = player.currentPosition / 1000
+            val duration = if (player.duration > 0) player.duration / 1000 else 0L
+            if (duration > 0 && position >= duration - 20) 0L else position
+        } else {
+            0L
+        }
         activity.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     var confirmed = true
-                    if (adFree) {
+                    if (mode == Mode.YT_CLEAN) {
+                        val id = Yt.videoId(item.url) ?: error("Enlace de vídeo no válido")
+                        Roku.openInYtClean(activity, device.ip, id, startSeconds)
+                    } else if (mode == Mode.DIRECT) {
                         val info = known ?: Yt.stream(item.url)
                         val live = YtMedia.isLive(info)
                         val url = if (live) info.hlsUrl?.ifBlank { null } else YtMedia.downloadMuxed(info)?.content
@@ -142,9 +187,10 @@ object RokuCast {
                 activity.getSharedPreferences(PREFS, AppCompatActivity.MODE_PRIVATE).edit()
                     .putString("ip", device.ip).putString("name", device.name).apply()
                 // Se pausa aquí para no oírlo dos veces.
-                val manager = PlaybackManager.get(activity)
                 if (manager.state.value.current?.url == item.url) manager.player.pause()
-                if (confirmed) {
+                if (mode == Mode.YT_CLEAN) {
+                    VideoActions.toast(activity, "Enviado a YT Clean en ${device.name}")
+                } else if (confirmed) {
                     VideoActions.toast(activity, "Reproduciendo en ${device.name}")
                 } else {
                     MaterialAlertDialogBuilder(activity)

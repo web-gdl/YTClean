@@ -33,6 +33,8 @@ object Roku {
     private const val YOUTUBE_APP = "837"
     /** Canal integrado «Play on Roku»: reproduce una URL de vídeo con el reproductor de la Roku. */
     private const val PLAY_ON_ROKU = "15985"
+    /** ID que la Roku da al canal instalado en modo desarrollador (YT Clean para Roku). */
+    private const val DEV_APP = "dev"
 
     private val M_SEARCH = "M-SEARCH * HTTP/1.1\r\nHost: 239.255.255.250:1900\r\nMan: \"ssdp:discover\"\r\nST: roku:ecp\r\nMX: 2\r\n\r\n"
 
@@ -127,6 +129,29 @@ object Roku {
         return isPlaying(context, ip)
     }
 
+    /**
+     * true si en la Roku está instalada YT Clean para Roku (https://github.com/web-gdl/RokuYTclean)
+     * como canal de desarrollador. No lanza excepciones: ante cualquier fallo devuelve false.
+     */
+    fun hasYtClean(context: Context, ip: String): Boolean = runCatching {
+        isYtCleanApps(request(context, ip, "GET", "/query/apps"))
+    }.getOrDefault(false)
+
+    /** true si el XML de /query/apps incluye YT Clean como canal de desarrollador (`<app id="dev">YT Clean</app>`). */
+    fun isYtCleanApps(xml: String): Boolean =
+        Regex("<app\\b[^>]*\\bid=\"$DEV_APP\"[^>]*>([^<]*)</app>").find(xml)
+            ?.groupValues?.get(1)?.contains("YT Clean", ignoreCase = true) == true
+
+    /**
+     * Reproduce el vídeo en YT Clean para Roku: sin anuncios y con el reproductor de la Roku, en la
+     * calidad elegida en la tele. Si la app ya está abierta, la Roku le entrega el vídeo sin
+     * reiniciarla. [startSeconds] es el segundo desde el que empezar (0 = desde el principio).
+     */
+    fun openInYtClean(context: Context, ip: String, videoId: String, startSeconds: Long = 0) {
+        val start = if (startSeconds > 0) "&t=$startSeconds" else ""
+        request(context, ip, "POST", "/launch/$DEV_APP?contentId=${enc(videoId)}&mediaType=movie$start")
+    }
+
     /** Pulsa una tecla del control remoto (Down, Select, Home…). */
     fun key(context: Context, ip: String, key: String) {
         request(context, ip, "POST", "/keypress/$key")
@@ -160,12 +185,28 @@ object Roku {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+    /** La Roku no contesta: apagada, en otra red o con otra IP (la guardada ya no vale). */
+    private fun noAnswer(ip: String) =
+        "La Roku ($ip) no responde. Comprueba que esté encendida y en la misma Wi-Fi. Si cambió de IP, " +
+            "búscala de nuevo o escribe la nueva (en la Roku: Configuración → Red → Información)."
+
     /** HTTP/1.1 mínimo sobre un socket a la IP local de la Roku. Devuelve el cuerpo. */
     private fun request(context: Context, ip: String, method: String, path: String): String {
         if (!isLocalIpv4(ip)) throw RokuException("Solo se permiten direcciones de la red local")
         Socket().use { s ->
             lan(context)?.bindSocket(s)
-            s.connect(InetSocketAddress(ip, PORT), 3000)
+            try {
+                s.connect(InetSocketAddress(ip, PORT), 3000)
+            } catch (e: java.net.SocketTimeoutException) {
+                throw RokuException(noAnswer(ip))
+            } catch (e: java.net.NoRouteToHostException) {
+                throw RokuException(noAnswer(ip))
+            } catch (e: java.net.ConnectException) {
+                throw RokuException(
+                    "La Roku ($ip) rechaza la conexión. En la Roku: Configuración → Sistema → Configuración avanzada " +
+                        "del sistema → Control por aplicaciones móviles → Acceso a la red: «Predeterminado» o «Permisivo»."
+                )
+            }
             s.soTimeout = 6000
             val head = "$method $path HTTP/1.1\r\nHost: $ip:$PORT\r\nUser-Agent: YTClean\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             s.getOutputStream().apply { write(head.toByteArray(Charsets.UTF_8)); flush() }
