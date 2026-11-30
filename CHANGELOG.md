@@ -1,5 +1,13 @@
 # Historial de cambios
 
+## 0.12.0 — 2026-11-30
+
+- Android, **búsquedas recientes y sugerencias**: al tocar el buscador aparecen tus últimas 20 búsquedas (solo en el teléfono; pulsación larga para quitar una). Mientras escribes, las que coinciden y las **sugerencias de YouTube** (250 ms después de la última tecla; no se envían enlaces). La flecha ↖ completa el buscador sin buscar. Las dos cosas se desactivan en Ajustes → Privacidad, y «Borrar historial» borra también las búsquedas.
+- Android, **filtros de búsqueda** bajo el buscador: **Ordenar** (relevancia, más vistos, más recientes), **Fecha** (última hora a este año), **Tipo** (vídeos, en directo, canales, listas) y **Duración** (< 4, 4-20, > 20 min). Se mantienen entre búsquedas mientras la app está abierta y el filtro activo se ve marcado.
+  - «Más recientes» ordena en el teléfono los resultados más relevantes (YouTube retiró el orden por fecha en 2025); la fecha se vuelve a comprobar en el teléfono porque YouTube deja pasar resultados antiguos.
+  - **Canales y listas** en los resultados, con su insignia (CANAL / LISTA) y suscriptores o número de vídeos; se abren en su pantalla, y la pulsación larga ofrece suscribirse o ir al canal. Las mezclas automáticas («Mix») no se muestran.
+- Los valores de los filtros son los que comprueba cada semana contra YouTube real la prueba de contrato de YT Clean para Roku; pruebas de la lógica en la JVM (`./gradlew testReleaseUnitTest`), ejecutadas en CI antes de compilar.
+
 ## 0.11.0 — 2026-11-30
 
 - Android, **Enviar a Roku → YT Clean para Roku**: si la Roku tiene instalada [YT Clean para Roku](https://github.com/web-gdl/RokuYTclean), aparece como primera opción («sin anuncios»). Con la app abierta en la tele el vídeo va directo a ella (su servidor en el puerto 9087), sin depender del control por apps móviles de la Roku; con la app cerrada, la Roku la abre (ECP `launch/dev`). La tele sigue desde el punto en que iba el vídeo en el teléfono (salvo directos o cerca del final).

@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; Android 7.0 o superior
 </p>
 
-**Última versión: 0.11.0** (30-nov-2026) · **Enviar a Roku** con [YT Clean para Roku](https://github.com/web-gdl/RokuYTclean) (sin anuncios) y más fiable: encuentra la tele si cambió de IP y explica qué ajustar si no responde. Versiones anteriores: **vistos recientemente** al abrir la app (0.10.0), **enviar el vídeo a una Roku** (0.9.x), apertura de cualquier enlace de YouTube (0.8.1) y **MP3** de vídeos y listas (0.8.0). Ver [novedades](#novedades).
+**Última versión: 0.12.0** (30-nov-2026) · **búsquedas recientes y sugerencias** al escribir, y **filtros** de búsqueda (orden, fecha, tipo, duración) con canales y listas en los resultados. Versiones anteriores: **Enviar a Roku** con [YT Clean para Roku](https://github.com/web-gdl/RokuYTclean) (0.11.0), **vistos recientemente** al abrir la app (0.10.0), **enviar el vídeo a una Roku** (0.9.x), apertura de cualquier enlace de YouTube (0.8.1) y **MP3** de vídeos y listas (0.8.0). Ver [novedades](#novedades).
 
 > Las imágenes son ilustraciones de la interfaz con contenido de ejemplo (títulos y canales inventados), no capturas de vídeos reales.
 
@@ -55,6 +55,7 @@ En pantallas anchas en horizontal la app cambia sola de diseño: riel de navegac
 
 | Versión | Cambios |
 |---|---|
+| **0.12.0** | **Búsquedas recientes** y **sugerencias** al escribir; **filtros** (ordenar por relevancia, vistas o fecha; fecha; tipo: vídeos, directos, canales, listas; duración). |
 | **0.11.0** | **Enviar a Roku → YT Clean para Roku** (sin anuncios, sigue en el mismo punto). Si la Roku cambió de IP la vuelve a encontrar; con YT Clean abierta en la tele no depende del control por apps móviles; errores explicados en un diálogo. |
 | **0.10.0** | **Vistos recientemente** en la pantalla de inicio; historial activado por defecto (solo en el teléfono). |
 | **0.9.1** | Enviar a Roku entra solo como **invitado** en YouTube de la Roku cuando pide «Agregar una cuenta». |

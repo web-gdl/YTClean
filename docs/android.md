@@ -11,6 +11,8 @@
 - **Enlaces de YouTube por defecto**: abre cualquier enlace de youtube.com, youtu.be, m./music.youtube.com y youtube-nocookie.com. En Android 12+ hay que activarlo una vez en Ajustes → Enlaces de YouTube (lleva a «Abrir de forma predeterminada» → «Añadir enlace»); si la app oficial de YouTube los tiene asignados, primero hay que desactivar en ella «Abrir enlaces compatibles». En Android 11 o anterior basta con elegir YT Clean y «Siempre».
 - **Vistos recientemente** al abrir la app: los últimos 30 vídeos del historial debajo del buscador, con «Ver todo».
 - **Buscar** (solo al enviar; sin tendencias ni recomendaciones), con desplazamiento infinito. Abre enlaces compartidos o pegados.
+- **Búsquedas recientes y sugerencias**: al tocar el buscador, las últimas 20 búsquedas (solo en el teléfono; pulsación larga para quitar). Al escribir, las que coinciden y las sugerencias de YouTube (desactivables en Ajustes → Privacidad; no se envían enlaces).
+- **Filtros** bajo el buscador: Ordenar (relevancia, más vistos, más recientes), Fecha, Tipo (vídeos, en directo, canales, listas) y Duración. «Más recientes» se ordena en el teléfono porque YouTube ya no ordena por fecha.
 - **Reproductor nativo**: calidad 144p–2160p, solo audio, subtítulos, pantalla completa, imagen en imagen y **segundo plano con controles en la notificación**.
 - **Cola**: «Reproducir a continuación», «Añadir a la cola», ver y saltar en la cola, avance automático.
 - **SponsorBlock**: salta patrocinios, autopromoción, recordatorios de suscripción y partes sin música.
@@ -31,7 +33,7 @@ Mantén pulsado cualquier vídeo de una lista para ver todas sus acciones.
 
 Lo que **no** hace, a propósito: cuentas, recomendaciones, comentarios, analítica, telemetría ni publicidad. Las notificaciones solo muestran los controles del reproductor y el progreso de las descargas. Permisos: Internet, notificaciones, servicios en primer plano (reproducción y descargas) estado de la red y multidifusión Wi-Fi (para encontrar la Roku) y, solo en Android 9 o anterior, almacenamiento (para Música/YTClean). Los datos (guardados, listas, suscripciones, historial y ajustes) están en las preferencias privadas de la app y no se incluyen en copias de seguridad (`allowBackup=false`).
 
-Privacidad: YouTube recibe la IP del teléfono y los vídeos que consultas, sin cuenta ni cookies de sesión (como con NewPipe). Con SponsorBlock activado, sponsor.ajay.app recibe tu IP y los 4 primeros caracteres del hash SHA-256 del ID del vídeo (compartidos por muchos vídeos). Este acceso no es conforme a las condiciones de servicio de YouTube; es un proyecto personal.
+Privacidad: YouTube recibe la IP del teléfono y los vídeos que consultas, sin cuenta ni cookies de sesión (como con NewPipe). Con **Sugerencias al escribir** activado, `suggestqueries-clients6.youtube.com` recibe además lo que vas escribiendo en el buscador (no si es un enlace); las búsquedas recientes y los filtros no salen del teléfono. Con SponsorBlock activado, sponsor.ajay.app recibe tu IP y los 4 primeros caracteres del hash SHA-256 del ID del vídeo (compartidos por muchos vídeos). Este acceso no es conforme a las condiciones de servicio de YouTube; es un proyecto personal.
 
 ## Descargar e instalar
 
