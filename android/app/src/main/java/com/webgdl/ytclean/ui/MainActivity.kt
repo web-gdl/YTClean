@@ -14,13 +14,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
+import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.chip.Chip
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.webgdl.ytclean.R
 import com.webgdl.ytclean.data.Library
+import com.webgdl.ytclean.data.SearchFilters
 import com.webgdl.ytclean.data.Yt
 import com.webgdl.ytclean.databinding.ActivityMainBinding
 import com.webgdl.ytclean.player.PlaybackManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
     private lateinit var b: ActivityMainBinding
@@ -29,6 +38,21 @@ class MainActivity : AppCompatActivity() {
     private var subsLoaded = false
     /** true mientras la pantalla de inicio muestra el historial en vez de resultados. */
     private var showingRecent = true
+    /** Filtros de la búsqueda; se conservan entre búsquedas mientras la app está abierta. */
+    private var filters = SearchFilters()
+    /** Última búsqueda hecha (para recargarla al cambiar un filtro). */
+    private var lastQuery = ""
+    private lateinit var suggestAdapter: SuggestionAdapter
+    private var suggestJob: Job? = null
+    /** Sugerencias de YouTube para el texto actual (vacío hasta que llegan). */
+    private var suggestions: List<String> = emptyList()
+    private var suggestionsFor = ""
+    private val closeSuggestions = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            b.searchInput.clearFocus()
+            hideSuggestions()
+        }
+    }
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
@@ -70,7 +94,12 @@ class MainActivity : AppCompatActivity() {
             showRecent()
         }
         // Al borrar el texto del buscador se vuelve al historial.
-        b.searchInput.doAfterTextChanged { if (it.isNullOrEmpty() && !showingRecent) showRecent() }
+        b.searchInput.doAfterTextChanged {
+            if (it.isNullOrEmpty() && !showingRecent) showRecent()
+            if (b.searchInput.hasFocus()) updateSuggestions(it?.toString().orEmpty())
+        }
+        setupSuggestions()
+        buildFilterChips()
 
         b.libSaved.setOnClickListener { LibraryListActivity.open(this, LibraryListActivity.MODE_SAVED) }
         b.libHistory.setOnClickListener { LibraryListActivity.open(this, LibraryListActivity.MODE_HISTORY) }
@@ -107,6 +136,9 @@ class MainActivity : AppCompatActivity() {
     /** Pantalla de inicio sin búsqueda: últimos vídeos vistos (o cómo activar el historial). */
     private fun showRecent() {
         showingRecent = true
+        lastQuery = ""
+        b.filterBar.visibility = View.GONE
+        search.emptyText = getString(R.string.no_results)
         val lib = Library(this)
         b.recentHeader.visibility = View.VISIBLE
         if (!lib.keepHistory) {
@@ -128,6 +160,134 @@ class MainActivity : AppCompatActivity() {
         showingRecent = false
         b.recentHeader.visibility = View.GONE
         b.recentEnable.visibility = View.GONE
+        b.filterBar.visibility = View.VISIBLE
+    }
+
+    // ---- búsquedas recientes y sugerencias ----
+
+    private fun setupSuggestions() {
+        suggestAdapter = SuggestionAdapter(
+            onPick = { text ->
+                b.searchInput.setText(text)
+                submit(text)
+            },
+            onFill = { text ->
+                b.searchInput.setText(text)
+                b.searchInput.setSelection(text.length)
+            },
+            onRemove = { text ->
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(text)
+                    .setMessage("¿Quitar de las búsquedas recientes?")
+                    .setPositiveButton("Quitar") { _, _ ->
+                        Library(this).removeSearch(text)
+                        updateSuggestions(b.searchInput.text?.toString().orEmpty())
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            },
+        )
+        b.suggestList.layoutManager = LinearLayoutManager(this)
+        b.suggestList.adapter = suggestAdapter
+        onBackPressedDispatcher.addCallback(this, closeSuggestions)
+        b.searchInput.setOnFocusChangeListener { _, focused ->
+            if (focused) updateSuggestions(b.searchInput.text?.toString().orEmpty()) else hideSuggestions()
+        }
+    }
+
+    /**
+     * Con el buscador vacío: búsquedas recientes. Al escribir: las recientes que
+     * coinciden y, 250 ms después de la última tecla, las sugerencias de YouTube
+     * (si están activadas y el texto no es un enlace).
+     */
+    private fun updateSuggestions(text: String) {
+        val lib = Library(this)
+        renderSuggestions(text, lib.searches())
+        suggestJob?.cancel()
+        val q = text.trim()
+        if (q.isEmpty() || !lib.suggestionsOn || looksLikeLink(q) || q == suggestionsFor) return
+        suggestJob = lifecycleScope.launch {
+            delay(250)
+            val list = withContext(Dispatchers.IO) { runCatching { Yt.suggestions(q) }.getOrDefault(emptyList()) }
+            if (b.searchInput.text?.toString()?.trim() != q) return@launch
+            suggestions = list
+            suggestionsFor = q
+            renderSuggestions(text, Library(this@MainActivity).searches())
+        }
+    }
+
+    private fun renderSuggestions(text: String, recents: List<String>) {
+        val q = text.trim()
+        val fromYoutube = if (q.isNotEmpty() && q == suggestionsFor) suggestions else emptyList()
+        var rows = suggestionRows(recents, fromYoutube, q)
+        if (q.isEmpty() && rows.isNotEmpty()) rows = listOf(SuggestionRow(getString(R.string.search_recent_title), SuggestionRow.HEADER)) + rows
+        suggestAdapter.submitList(rows)
+        val show = b.searchInput.hasFocus() && rows.isNotEmpty()
+        b.suggestList.visibility = if (show) View.VISIBLE else View.GONE
+        closeSuggestions.isEnabled = show
+    }
+
+    private fun hideSuggestions() {
+        suggestJob?.cancel()
+        b.suggestList.visibility = View.GONE
+        closeSuggestions.isEnabled = false
+    }
+
+    // ---- filtros ----
+
+    private fun buildFilterChips() {
+        b.filterChips.removeAllViews()
+        for (name in SearchFilters.NAMES) {
+            val chip = Chip(this).apply {
+                isCheckable = true
+                isCheckedIconVisible = false
+                setOnClickListener { openFilter(name) }
+            }
+            b.filterChips.addView(chip)
+        }
+        renderFilterChips()
+    }
+
+    private fun renderFilterChips() {
+        SearchFilters.NAMES.forEachIndexed { i, name ->
+            val chip = b.filterChips.getChildAt(i) as Chip
+            chip.text = filters.chipText(name) + " ▾"
+            chip.isEnabled = filters.applies(name)
+            // Marcado = filtro distinto del normal (se distingue sin abrirlo).
+            chip.isChecked = filters.applies(name) && !filters.isDefault(name)
+        }
+    }
+
+    private fun openFilter(name: String) {
+        renderFilterChips()
+        val options = SearchFilters.options(name)
+        val current = options.indexOfFirst { it.value == filters.value(name) }.coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(SearchFilters.title(name))
+            .setSingleChoiceItems(options.map { it.label }.toTypedArray(), current) { dialog, which ->
+                dialog.dismiss()
+                val value = options[which].value
+                if (value == filters.value(name)) return@setSingleChoiceItems
+                filters = filters.with(name, value)
+                renderFilterChips()
+                if (name == SearchFilters.SORT && value == SearchFilters.SORT_RECENT) {
+                    Toast.makeText(this, "YouTube ya no ordena por fecha: se ordenan aquí los resultados más relevantes", Toast.LENGTH_LONG).show()
+                }
+                if (lastQuery.isNotEmpty() && !showingRecent) startSearch(lastQuery)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    /** Busca con los filtros actuales. */
+    private fun startSearch(query: String) {
+        lastQuery = query
+        leaveRecent()
+        hideSuggestions()
+        val summary = filters.summary()
+        search.emptyText = if (summary.isEmpty() || filters.isDefault) getString(R.string.no_results)
+        else "No se encontró nada con estos filtros ($summary). Prueba a cambiarlos."
+        search.show(Yt.search(query, filters))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -196,8 +356,9 @@ class MainActivity : AppCompatActivity() {
     private fun runSearch(query: String) {
         b.bottomNav.selectedItemId = R.id.nav_home
         b.searchInput.setText(query)
-        leaveRecent()
-        search.show(Yt.search(query))
+        b.searchInput.clearFocus()
+        Library(this).addSearch(query)
+        startSearch(query)
     }
 
     /**
@@ -226,8 +387,8 @@ class MainActivity : AppCompatActivity() {
         val url = firstUrl(query)?.let { YoutubeLinks.normalize(it) }
         if (url != null && openYoutubeLink(this, url)) return
         url?.let { YoutubeLinks.searchQuery(it) }?.let { runSearch(it); return }
-        leaveRecent()
-        search.show(Yt.search(query))
+        Library(this).addSearch(query)
+        startSearch(query)
     }
 
     private companion object {

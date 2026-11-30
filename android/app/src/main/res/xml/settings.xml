@@ -56,8 +56,19 @@
             app:key="history"
             app:summary="Solo en este teléfono; se muestra al abrir la app"
             app:title="Guardar historial de reproducción" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="search_history"
+            app:summary="Las últimas 20, solo en este teléfono; se muestran al tocar el buscador"
+            app:title="Guardar búsquedas recientes" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="suggestions"
+            app:summary="Mientras escribes, el texto se envía a YouTube para sugerir búsquedas (no si es un enlace)"
+            app:title="Sugerencias al escribir" />
         <Preference
             app:key="clear_history"
+            app:summary="Vídeos vistos y búsquedas recientes"
             app:title="Borrar historial" />
         <Preference
             app:key="clear_all"

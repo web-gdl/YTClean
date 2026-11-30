@@ -29,4 +29,9 @@
     <string name="recent_title">Vistos recientemente</string>
     <string name="recent_all">Ver todo</string>
     <string name="recent_enable">Activar historial</string>
+    <string name="suggest_fill">Completar el buscador con este texto</string>
+    <string name="search_recent_title">Búsquedas recientes</string>
+    <string name="channel_badge">CANAL</string>
+    <string name="playlist_badge">LISTA</string>
+    <string name="playlist_videos">%1$s vídeos</string>
 </resources>

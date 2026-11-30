@@ -18,13 +18,28 @@ class FeedController(
     list: RecyclerView,
     private val progress: View,
     private val message: TextView,
-    private val emptyText: String,
+    /** Texto cuando no hay resultados (la búsqueda lo cambia según los filtros). */
+    var emptyText: String,
     onLongClick: ((VideoItem) -> Unit)? = null,
     onClick: ((VideoItem, List<VideoItem>) -> Unit)? = null,
 ) {
     private val adapter = VideoAdapter(
-        onClick = { item -> if (onClick != null) onClick(item, items) else openVideo(list.context, item.url) },
-        onLongClick = { item -> if (onLongClick != null) onLongClick(item) else VideoActions.show(list.context, item) },
+        onClick = { item ->
+            when {
+                // Canales y listas (resultados de búsqueda) se abren en su pantalla.
+                item.kind == VideoItem.KIND_CHANNEL -> openChannel(list.context, item.url)
+                item.kind == VideoItem.KIND_PLAYLIST -> openPlaylist(list.context, item.url)
+                onClick != null -> onClick(item, items)
+                else -> openVideo(list.context, item.url)
+            }
+        },
+        onLongClick = { item ->
+            when {
+                item.kind != VideoItem.KIND_VIDEO -> ResultActions.show(list.context, item)
+                onLongClick != null -> onLongClick(item)
+                else -> VideoActions.show(list.context, item)
+            }
+        },
     )
     private var feed: Feed? = null
     private var items = emptyList<VideoItem>()

@@ -54,7 +54,29 @@ class Library(context: Context) {
         list.add(0, item)
         writeVideos("history_items", list.take(500))
     }
-    fun clearHistory() = sp.edit().remove("history_items").apply()
+    fun clearHistory() = sp.edit().remove("history_items").remove("searches").apply()
+
+    // ---- búsquedas recientes y sugerencias (ajustes «search_history» y «suggestions») ----
+    val keepSearches: Boolean get() = sp.getBoolean("search_history", true)
+    val suggestionsOn: Boolean get() = sp.getBoolean("suggestions", true)
+    fun searches(): List<String> {
+        if (!keepSearches) return emptyList()
+        return runCatching {
+            val arr = JSONArray(sp.getString("searches", "[]"))
+            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+    fun addSearch(text: String) {
+        if (!keepSearches) return
+        val value = text.trim().take(100)
+        if (value.isEmpty()) return
+        val list = listOf(value) + searches().filter { !it.equals(value, ignoreCase = true) }
+        sp.edit().putString("searches", JSONArray(list.take(MAX_SEARCHES)).toString()).apply()
+    }
+    fun removeSearch(text: String) {
+        sp.edit().putString("searches", JSONArray(searches().filter { it != text }).toString()).apply()
+    }
+    fun clearSearches() = sp.edit().remove("searches").apply()
 
     // ---- suscripciones ----
     fun subscriptions(): List<Channel> = readArray("subs").map {
@@ -125,6 +147,7 @@ class Library(context: Context) {
 
     companion object {
         const val NAME = "ytclean"
+        const val MAX_SEARCHES = 20
 
         fun videosFrom(arr: JSONArray): List<VideoItem> = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null

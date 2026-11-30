@@ -4,7 +4,8 @@ name: APK Android
 
 on:
   push:
-    branches: [main]
+    # gauntlet/**: compila y prueba antes de publicar; solo main publica una Release.
+    branches: [main, 'gauntlet/**']
     # Los cambios solo de documentación o de flujos no generan un APK nuevo
     # (para recompilar sin cambios de código: Actions → APK Android → Run workflow).
     paths-ignore:
@@ -35,7 +36,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - name: Versión
-        run: echo "YC_VERSION_NAME=0.10.0-${{ github.run_number }}" >> "$GITHUB_ENV"
+        run: echo "YC_VERSION_NAME=0.11.0-${{ github.run_number }}" >> "$GITHUB_ENV"
       - name: Preparar la clave de firma
         env:
           KEYSTORE_B64: ${{ secrets.YC_KEYSTORE_BASE64 }}
@@ -65,11 +66,11 @@ jobs:
         run: |
           chmod +x gradlew
           set +e
-          ./gradlew --no-daemon assembleRelease 2>&1 | tee "$RUNNER_TEMP/gradle.log"
+          ./gradlew --no-daemon testReleaseUnitTest assembleRelease 2>&1 | tee "$RUNNER_TEMP/gradle.log"
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
             # Publica el motivo del fallo como anotación (legible sin descargar el registro).
-            msg=$( { grep -E '^e: ' "$RUNNER_TEMP/gradle.log" | sed 's#file:///home/runner/work/[^/]*/[^/]*/##' | head -40; grep -A 15 'What went wrong' "$RUNNER_TEMP/gradle.log" | head -30; } | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            msg=$( { grep -E '^e: |FAILED$|expected:<' "$RUNNER_TEMP/gradle.log" | sed 's#file:///home/runner/work/[^/]*/[^/]*/##' | head -40; grep -A 15 'What went wrong' "$RUNNER_TEMP/gradle.log" | head -30; } | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=Gradle::${msg}"
           fi
           exit "$code"
@@ -85,6 +86,7 @@ jobs:
           path: out/*.apk
           retention-days: 30
       - name: Publicar Release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

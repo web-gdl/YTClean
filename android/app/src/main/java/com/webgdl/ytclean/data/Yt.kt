@@ -6,6 +6,8 @@ import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.StreamingService
 import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
@@ -36,7 +38,17 @@ data class VideoItem(
     val isShort: Boolean = false,
     /** Fecha de publicación (ms) cuando se conoce; para ordenar el feed. */
     val uploadedAt: Long = -1,
-)
+    /** [KIND_VIDEO], [KIND_CHANNEL] o [KIND_PLAYLIST] (canales y listas solo aparecen en búsquedas). */
+    val kind: String = KIND_VIDEO,
+    /** Vídeos de una lista o suscriptores de un canal; -1 si no se conoce. */
+    val count: Long = -1,
+) {
+    companion object {
+        const val KIND_VIDEO = "video"
+        const val KIND_CHANNEL = "channel"
+        const val KIND_PLAYLIST = "playlist"
+    }
+}
 
 /** Fuente paginada de vídeos. */
 interface Feed {
@@ -110,6 +122,23 @@ object Yt {
 
     fun search(query: String): Feed = SearchFeed(query)
 
+    /** Búsqueda con filtros (orden, fecha, tipo, duración); ver [SearchFilters]. */
+    fun search(query: String, filters: SearchFilters): Feed = FilteredSearchFeed(query, filters)
+
+    /**
+     * Sugerencias de YouTube para un texto a medio escribir (máx. 8, sin repetir el
+     * propio texto). Solo se piden si están activadas en Ajustes.
+     */
+    fun suggestions(query: String): List<String> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val seen = hashSetOf(q.lowercase())
+        return service.suggestionExtractor.suggestionList(q)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && seen.add(it.lowercase()) }
+            .take(8)
+    }
+
     fun channel(url: String): Pair<ChannelInfo, Feed> {
         val info = ChannelInfo.getInfo(service, url)
         val tab = info.tabs.firstOrNull { it.contentFilters.contains(ChannelTabs.VIDEOS) } ?: info.tabs.firstOrNull()
@@ -131,6 +160,31 @@ object Yt {
 
     fun bestImage(images: List<Image>, targetHeight: Int = 360): String? =
         images.minByOrNull { abs((if (it.height > 0) it.height else targetHeight) - targetHeight) }?.url
+
+    /** Vídeos, canales y listas de una búsqueda (los Shorts, según el ajuste). */
+    fun toSearchItems(items: List<InfoItem>): List<VideoItem> = items.mapNotNull { item ->
+        when (item) {
+            is StreamInfoItem -> toItems(listOf(item)).firstOrNull()
+            is ChannelInfoItem -> VideoItem(
+                url = item.url,
+                title = item.name,
+                thumbnail = bestImage(item.thumbnails, 176),
+                count = item.subscriberCount,
+                kind = VideoItem.KIND_CHANNEL,
+            )
+            // Las mezclas automáticas (list=RD…) no son listas de verdad: cambian en cada visita.
+            is PlaylistInfoItem -> if (item.url.contains("list=RD")) null else VideoItem(
+                url = item.url,
+                title = item.name,
+                channel = item.uploaderName ?: "",
+                channelUrl = item.uploaderUrl,
+                thumbnail = bestImage(item.thumbnails),
+                count = item.streamCount,
+                kind = VideoItem.KIND_PLAYLIST,
+            )
+            else -> null
+        }
+    }
 
     fun toItems(items: List<InfoItem>): List<VideoItem> = items.filterIsInstance<StreamInfoItem>().map { s ->
         val short = s.isShortFormContent || s.url.contains("/shorts/")
@@ -173,6 +227,61 @@ object Yt {
             page = more.nextPage
             return toItems(more.items)
         }
+    }
+
+    /**
+     * Búsqueda con el campo `params` de [SearchFilters] (NewPipeExtractor solo
+     * admite el tipo). Con «Más recientes» se leen 3 páginas y se ordenan aquí,
+     * porque YouTube ya no ordena por fecha. Cada página se vuelve a filtrar por
+     * tipo y fecha; si queda casi vacía se pide la siguiente (hasta 4).
+     */
+    private class FilteredSearchFeed(private val query: String, filters: SearchFilters) : Feed {
+        private val filters = filters.normalized()
+        private var token: String? = null
+        private var started = false
+        override val hasMore get() = !started || token != null
+
+        override fun first(): List<VideoItem> {
+            started = true
+            val (items, next) = YtSearchRequest.first(query, filters.params())
+            token = next
+            var out = keep(items)
+            if (filters.sortsByAge) {
+                var pages = 1
+                while (token != null && pages < 3) {
+                    out = out + keep(page())
+                    pages++
+                }
+                return SearchFilters.sortByAge(out.distinctBy { it.url })
+            }
+            return fill(out)
+        }
+
+        override fun next(): List<VideoItem> {
+            if (token == null) return emptyList()
+            val out = fill(keep(page()))
+            return if (filters.sortsByAge) SearchFilters.sortByAge(out) else out
+        }
+
+        private fun page(): List<VideoItem> {
+            val t = token ?: return emptyList()
+            val (items, next) = YtSearchRequest.more(t)
+            token = next
+            return items
+        }
+
+        /** Si el filtro propio deja la página casi vacía, se piden más (hasta 4 en total). */
+        private fun fill(start: List<VideoItem>): List<VideoItem> {
+            var out = start
+            var extra = 0
+            while (out.size < 6 && token != null && extra < 3) {
+                out = out + keep(page())
+                extra++
+            }
+            return out
+        }
+
+        private fun keep(items: List<VideoItem>) = SearchFilters.filterResults(items, filters, System.currentTimeMillis())
     }
 
     private class PlaylistFeed(private val info: PlaylistInfo) : Feed {

@@ -31,13 +31,30 @@ class VideoAdapter(
         val b = holder.b
         val ctx = b.root.context
         b.title.text = item.title
-        val parts = listOfNotNull(
-            item.channel.ifBlank { null },
-            if (item.views >= 0) ctx.getString(R.string.views, formatCount(item.views)) else null,
-            item.uploaded?.ifBlank { null },
-        )
+        val parts = when (item.kind) {
+            VideoItem.KIND_CHANNEL -> listOfNotNull(
+                if (item.count >= 0) ctx.getString(R.string.subscribers, formatCount(item.count)) else null,
+            )
+            VideoItem.KIND_PLAYLIST -> listOfNotNull(
+                item.channel.ifBlank { null },
+                if (item.count >= 0) ctx.getString(R.string.playlist_videos, formatCount(item.count)) else null,
+            )
+            else -> listOfNotNull(
+                item.channel.ifBlank { null },
+                if (item.views >= 0) ctx.getString(R.string.views, formatCount(item.views)) else null,
+                item.uploaded?.ifBlank { null },
+            )
+        }
         b.meta.text = parts.joinToString(" · ")
-        val badge = if (item.isLive) ctx.getString(R.string.live) else formatDuration(item.durationSeconds)
+        // El avatar de un canal es cuadrado: se muestra entero, centrado.
+        b.thumb.scaleType = if (item.kind == VideoItem.KIND_CHANNEL) android.widget.ImageView.ScaleType.FIT_CENTER
+        else android.widget.ImageView.ScaleType.CENTER_CROP
+        val badge = when {
+            item.kind == VideoItem.KIND_CHANNEL -> ctx.getString(R.string.channel_badge)
+            item.kind == VideoItem.KIND_PLAYLIST -> ctx.getString(R.string.playlist_badge)
+            item.isLive -> ctx.getString(R.string.live)
+            else -> formatDuration(item.durationSeconds)
+        }
         b.duration.text = badge
         b.duration.visibility = if (badge.isEmpty()) View.GONE else View.VISIBLE
         b.thumb.load(item.thumbnail)
