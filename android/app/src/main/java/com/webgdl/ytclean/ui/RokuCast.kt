@@ -12,6 +12,8 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.webgdl.ytclean.R
 import com.webgdl.ytclean.cast.Roku
 import com.webgdl.ytclean.cast.RokuDevice
+import com.webgdl.ytclean.cast.RokuException
+import com.webgdl.ytclean.cast.YtCleanTv
 import com.webgdl.ytclean.data.VideoItem
 import com.webgdl.ytclean.data.Yt
 import com.webgdl.ytclean.player.PlaybackManager
@@ -108,32 +110,109 @@ object RokuCast {
     /** Cómo reproducir el vídeo en la Roku. */
     private enum class Mode { YT_CLEAN, YOUTUBE, DIRECT }
 
-    /** Roku en las que ya se encontró YT Clean (durante esta sesión de la app). */
-    private val withYtClean = HashSet<String>()
+    /**
+     * Qué se puede hacer con una Roku: [ytClean] = YT Clean abierta (envío directo, sin el puerto
+     * 8060); [ecp] = acepta el control por apps móviles; [hasYtClean] = YT Clean instalada (se puede
+     * abrir con ECP aunque esté cerrada); [problem] = por qué no se puede usar, si nada funciona.
+     */
+    private data class Check(
+        val device: RokuDevice,
+        val ytClean: YtCleanTv?,
+        val ecp: Boolean,
+        val hasYtClean: Boolean,
+        val problem: String?,
+    )
+
     private var checking = false
+
+    /**
+     * Comprueba la Roku (bloqueante). Si la IP guardada ya no contesta, la busca de nuevo en la
+     * red: primero YT Clean abierta (DIAL) y después cualquier Roku (ECP) con el mismo nombre o,
+     * si solo hay una, esa.
+     */
+    private fun check(activity: AppCompatActivity, device: RokuDevice): Check {
+        var target = device
+        var ytClean = Roku.ytCleanPort(activity, device.ip)?.let { YtCleanTv(device.ip, it) }
+        var ecpError: RokuException? = null
+        var hasYtClean = false
+        try {
+            hasYtClean = Roku.isYtCleanApps(Roku.apps(activity, device.ip))
+        } catch (e: RokuException) {
+            ecpError = e
+        }
+        if (ytClean == null && ecpError?.code == RokuException.UNREACHABLE) {
+            // La tele no contesta en esa IP: ¿cambió de IP?
+            val found = Roku.discoverYtClean(activity).firstOrNull()
+            if (found != null) {
+                ytClean = found
+                target = RokuDevice(found.ip, device.name)
+            } else {
+                val rokus = Roku.discover(activity, 2500)
+                val same = rokus.firstOrNull { it.name == device.name } ?: rokus.singleOrNull()
+                if (same != null) {
+                    target = same
+                    ecpError = null
+                    try {
+                        hasYtClean = Roku.isYtCleanApps(Roku.apps(activity, same.ip))
+                    } catch (e: RokuException) {
+                        ecpError = e
+                    }
+                }
+            }
+        }
+        val ecp = ecpError == null
+        val problem = when {
+            ytClean != null || ecp -> null
+            ecpError?.code == RokuException.UNREACHABLE ->
+                "La Roku (${device.ip}) no responde y no se encontró en la red.\n\n" +
+                    "• Comprueba que la tele esté encendida y en la misma Wi-Fi que el teléfono (no en la red de invitados).\n" +
+                    "• Si cambió de IP, búscala de nuevo o escribe la nueva (en la Roku: Configuración → Red → Información).\n" +
+                    "• Con YT Clean abierta en la tele, el teléfono la encuentra solo."
+            else -> (ecpError?.message ?: "La Roku no acepta el control desde el teléfono.") +
+                "\n\nAlternativa: abre YT Clean en la tele y vuelve a enviar; así no hace falta ese ajuste."
+        }
+        return Check(target, ytClean, ecp, hasYtClean || ytClean != null, problem)
+    }
+
+    private fun showError(activity: AppCompatActivity, title: String, message: String) {
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Entendido", null)
+            .show()
+    }
 
     private fun chooseMode(activity: AppCompatActivity, device: RokuDevice, item: VideoItem, info: StreamInfo?) {
         if (checking) return
         checking = true
-        if (device.ip !in withYtClean) VideoActions.toast(activity, "Comprobando ${device.name}…")
+        VideoActions.toast(activity, "Comprobando ${device.name}…")
         activity.lifecycleScope.launch {
-            // Si la Roku tiene YT Clean para Roku, es la mejor opción: sin anuncios.
-            val ytClean = try {
-                device.ip in withYtClean || withContext(Dispatchers.IO) { Roku.hasYtClean(activity, device.ip) }
+            val result = try {
+                withContext(Dispatchers.IO) { check(activity, device) }
             } finally {
                 // También si la pantalla se cierra a medias: si no, ningún toque volvería a funcionar.
                 checking = false
             }
-            if (ytClean) withYtClean += device.ip
+            result.problem?.let {
+                showError(activity, "No se puede enviar a ${device.name}", it)
+                return@launch
+            }
+            if (result.device.ip != device.ip) {
+                remember(activity, result.device)
+                VideoActions.toast(activity, "${result.device.name} ahora está en ${result.device.ip}")
+            }
             val modes = buildList {
-                if (ytClean) add(Mode.YT_CLEAN)
-                add(Mode.YOUTUBE)
-                add(Mode.DIRECT)
+                if (result.hasYtClean) add(Mode.YT_CLEAN)
+                // La app de YouTube y el reproductor de la Roku necesitan el control por apps móviles.
+                if (result.ecp) {
+                    add(Mode.YOUTUBE)
+                    add(Mode.DIRECT)
+                }
             }
             val labels = modes.map { mode ->
                 when (mode) {
                     Mode.YT_CLEAN -> "En YT Clean de la Roku (recomendado: sin anuncios)"
-                    Mode.YOUTUBE -> if (ytClean) {
+                    Mode.YOUTUBE -> if (result.hasYtClean) {
                         "En la app de YouTube de la Roku (entra como invitado y puede mostrar anuncios)"
                     } else {
                         "En la app de YouTube de la Roku (recomendado; entra como invitado y puede mostrar anuncios)"
@@ -142,13 +221,19 @@ object RokuCast {
                 }
             }
             MaterialAlertDialogBuilder(activity)
-                .setTitle("Ver en ${device.name}")
-                .setItems(labels.toTypedArray()) { _, which -> send(activity, device, item, info, modes[which]) }
+                .setTitle("Ver en ${result.device.name}")
+                .setItems(labels.toTypedArray()) { _, which -> send(activity, result, item, info, modes[which]) }
                 .show()
         }
     }
 
-    private fun send(activity: AppCompatActivity, device: RokuDevice, item: VideoItem, known: StreamInfo?, mode: Mode) {
+    private fun remember(activity: AppCompatActivity, device: RokuDevice) {
+        activity.getSharedPreferences(PREFS, AppCompatActivity.MODE_PRIVATE).edit()
+            .putString("ip", device.ip).putString("name", device.name).apply()
+    }
+
+    private fun send(activity: AppCompatActivity, check: Check, item: VideoItem, known: StreamInfo?, mode: Mode) {
+        val device = check.device
         VideoActions.toast(activity, "Enviando a ${device.name}…")
         // Si es el vídeo que suena en el teléfono, la tele sigue desde el mismo punto
         // (salvo en directos o si ya casi terminó).
@@ -167,7 +252,13 @@ object RokuCast {
                     var confirmed = true
                     if (mode == Mode.YT_CLEAN) {
                         val id = Yt.videoId(item.url) ?: error("Enlace de vídeo no válido")
-                        Roku.openInYtClean(activity, device.ip, id, startSeconds)
+                        // Con YT Clean abierta, directo a su servidor (no necesita el puerto 8060);
+                        // si no, la Roku la abre con ECP.
+                        val direct = check.ytClean?.let { tv -> runCatching { Roku.playOnYtClean(activity, tv, id, startSeconds) } }
+                        if (direct == null || direct.isFailure) {
+                            if (!check.ecp) throw direct?.exceptionOrNull() ?: error("YT Clean no está abierta en la tele.")
+                            Roku.openInYtClean(activity, device.ip, id, startSeconds)
+                        }
                     } else if (mode == Mode.DIRECT) {
                         val info = known ?: Yt.stream(item.url)
                         val live = YtMedia.isLive(info)
@@ -184,8 +275,7 @@ object RokuCast {
                 }
             }
             result.onSuccess { confirmed ->
-                activity.getSharedPreferences(PREFS, AppCompatActivity.MODE_PRIVATE).edit()
-                    .putString("ip", device.ip).putString("name", device.name).apply()
+                remember(activity, device)
                 // Se pausa aquí para no oírlo dos veces.
                 if (manager.state.value.current?.url == item.url) manager.player.pause()
                 if (mode == Mode.YT_CLEAN) {
@@ -199,7 +289,7 @@ object RokuCast {
                         .setPositiveButton("Entendido", null)
                         .show()
                 }
-            }.onFailure { VideoActions.toast(activity, it.message ?: "No se pudo enviar a la Roku") }
+            }.onFailure { showError(activity, "No se pudo enviar a ${device.name}", it.message ?: "No se pudo enviar a la Roku.") }
         }
     }
 }

@@ -18,8 +18,20 @@ import java.net.URLEncoder
 /** Una Roku de la red local. */
 data class RokuDevice(val ip: String, val name: String)
 
-/** Error de la Roku con su código HTTP (403 = control por apps móviles desactivado). */
-class RokuException(message: String, val code: Int = 0) : IOException(message)
+/**
+ * Error de la Roku con su código HTTP (403 = control por apps móviles desactivado) o, si no se
+ * pudo ni conectar, [UNREACHABLE] (no contesta: apagada, otra red u otra IP) o [REFUSED]
+ * (contesta pero rechaza la conexión en ese puerto).
+ */
+class RokuException(message: String, val code: Int = 0) : IOException(message) {
+    companion object {
+        const val UNREACHABLE = -1
+        const val REFUSED = -2
+    }
+}
+
+/** YT Clean para Roku abierta en una tele, con su servidor propio en la red local. */
+data class YtCleanTv(val ip: String, val port: Int)
 
 /**
  * Envío de vídeos a una Roku con su protocolo de control local (ECP, puerto 8060), como el
@@ -36,18 +48,23 @@ object Roku {
     /** ID que la Roku da al canal instalado en modo desarrollador (YT Clean para Roku). */
     private const val DEV_APP = "dev"
 
-    private val M_SEARCH = "M-SEARCH * HTTP/1.1\r\nHost: 239.255.255.250:1900\r\nMan: \"ssdp:discover\"\r\nST: roku:ecp\r\nMX: 2\r\n\r\n"
+    /** Servicio DIAL que anuncia YT Clean para Roku (el mismo que usan las teles con YouTube). */
+    private const val DIAL_ST = "urn:dial-multiscreen-org:service:dial:1"
+    /** Puertos del servidor propio de YT Clean para Roku (el primero libre). */
+    private val YTCLEAN_PORTS = 9087..9092
 
-    /** Busca Roku durante [durationMs] (bloqueante; llamar en un hilo de fondo). */
-    fun discover(context: Context, durationMs: Long = 3000): List<RokuDevice> {
+    private fun mSearch(st: String) = "M-SEARCH * HTTP/1.1\r\nHost: 239.255.255.250:1900\r\nMan: \"ssdp:discover\"\r\nST: $st\r\nMX: 2\r\n\r\n"
+
+    /** Envía búsquedas SSDP durante [durationMs] y devuelve las respuestas (texto). Bloqueante. */
+    private fun ssdp(context: Context, st: String, durationMs: Long): List<String> {
         val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
         val lock = wifi?.createMulticastLock("ytclean-roku")?.apply { setReferenceCounted(false); acquire() }
-        val ips = LinkedHashSet<String>()
+        val answers = ArrayList<String>()
         try {
             DatagramSocket().use { socket ->
                 lan(context)?.bindSocket(socket)
                 socket.soTimeout = 400
-                val msg = M_SEARCH.toByteArray(Charsets.US_ASCII)
+                val msg = mSearch(st).toByteArray(Charsets.US_ASCII)
                 val group = InetAddress.getByName("239.255.255.250")
                 val end = System.currentTimeMillis() + durationMs
                 var nextSend = 0L
@@ -63,13 +80,75 @@ object Roku {
                     } catch (_: SocketTimeoutException) {
                         continue
                     }
-                    parseSsdp(String(p.data, 0, p.length, Charsets.US_ASCII))?.let { ips += it }
+                    answers += String(p.data, 0, p.length, Charsets.US_ASCII)
                 }
             }
         } finally {
             runCatching { lock?.release() }
         }
+        return answers
+    }
+
+    /** Busca Roku durante [durationMs] (bloqueante; llamar en un hilo de fondo). */
+    fun discover(context: Context, durationMs: Long = 3000): List<RokuDevice> {
+        val ips = LinkedHashSet<String>()
+        ssdp(context, "roku:ecp", durationMs).forEach { answer -> parseSsdp(answer)?.let { ips += it } }
         return ips.map { ip -> RokuDevice(ip, runCatching { name(context, ip) }.getOrDefault("Roku ($ip)")) }
+    }
+
+    /**
+     * Busca teles con YT Clean para Roku abierta (responden a la búsqueda DIAL con «YTClean» en
+     * la cabecera SERVER). Sirve aunque la Roku haya cambiado de IP o tenga desactivado el
+     * control por apps móviles. Bloqueante.
+     */
+    fun discoverYtClean(context: Context, durationMs: Long = 2500): List<YtCleanTv> =
+        ssdp(context, DIAL_ST, durationMs).mapNotNull { parseYtCleanSsdp(it) }.distinct()
+
+    /** Tele y puerto de una respuesta SSDP de YT Clean para Roku (o null si es de otro equipo). */
+    fun parseYtCleanSsdp(text: String): YtCleanTv? {
+        val lines = text.split(Regex("\r?\n"))
+        if (lines.firstOrNull()?.startsWith("HTTP/1.1 200") != true) return null
+        var server = ""
+        var location: String? = null
+        for (line in lines) {
+            val i = line.indexOf(':')
+            if (i <= 0) continue
+            val k = line.substring(0, i).trim().lowercase()
+            val v = line.substring(i + 1).trim()
+            if (k == "server") server = v
+            if (k == "location") location = v
+        }
+        if (!server.contains("YTClean") || location == null) return null
+        val uri = runCatching { URI(location) }.getOrNull() ?: return null
+        val host = uri.host?.takeIf { isLocalIpv4(it) } ?: return null
+        return YtCleanTv(host, if (uri.port in YTCLEAN_PORTS) uri.port else YTCLEAN_PORTS.first)
+    }
+
+    /**
+     * Puerto en el que YT Clean para Roku está abierta en [ip], o null si no lo está (o la tele no
+     * contesta). Rápido: si la tele no responde en el primer puerto, no prueba los demás.
+     */
+    fun ytCleanPort(context: Context, ip: String): Int? {
+        for (port in YTCLEAN_PORTS) {
+            try {
+                val body = request(context, ip, "GET", "/ytclean", port = port, connectTimeout = 1500)
+                if (body.contains("\"YT Clean\"")) return port
+            } catch (e: RokuException) {
+                if (e.code == RokuException.UNREACHABLE) return null
+            } catch (_: IOException) {
+            }
+        }
+        return null
+    }
+
+    /**
+     * Reproduce el vídeo en YT Clean para Roku hablando directamente con su servidor (la app debe
+     * estar abierta). No usa el puerto 8060, así que funciona aunque la Roku tenga desactivado el
+     * control por apps móviles.
+     */
+    fun playOnYtClean(context: Context, tv: YtCleanTv, videoId: String, startSeconds: Long = 0) {
+        val body = "v=${enc(videoId)}" + if (startSeconds > 0) "&t=$startSeconds" else ""
+        request(context, tv.ip, "POST", "/ytclean/play", port = tv.port, body = body)
     }
 
     /** IP de la cabecera LOCATION de una respuesta SSDP de Roku (o null). */
@@ -129,13 +208,8 @@ object Roku {
         return isPlaying(context, ip)
     }
 
-    /**
-     * true si en la Roku está instalada YT Clean para Roku (https://github.com/web-gdl/RokuYTclean)
-     * como canal de desarrollador. No lanza excepciones: ante cualquier fallo devuelve false.
-     */
-    fun hasYtClean(context: Context, ip: String): Boolean = runCatching {
-        isYtCleanApps(request(context, ip, "GET", "/query/apps"))
-    }.getOrDefault(false)
+    /** XML de /query/apps (lanza [RokuException] si la Roku no contesta o lo rechaza). */
+    fun apps(context: Context, ip: String): String = request(context, ip, "GET", "/query/apps")
 
     /** true si el XML de /query/apps incluye YT Clean como canal de desarrollador (`<app id="dev">YT Clean</app>`). */
     fun isYtCleanApps(xml: String): Boolean =
@@ -186,36 +260,56 @@ object Roku {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     /** La Roku no contesta: apagada, en otra red o con otra IP (la guardada ya no vale). */
+    private fun refused(ip: String) =
+        "La Roku ($ip) rechaza el control desde el teléfono. En la Roku: Configuración → Sistema → " +
+            "Configuración avanzada del sistema → Control por aplicaciones móviles → Acceso a la red: «Activado» " +
+            "(en versiones anteriores, «Predeterminado» o «Permisivo»)."
+
     private fun noAnswer(ip: String) =
         "La Roku ($ip) no responde. Comprueba que esté encendida y en la misma Wi-Fi. Si cambió de IP, " +
             "búscala de nuevo o escribe la nueva (en la Roku: Configuración → Red → Información)."
 
     /** HTTP/1.1 mínimo sobre un socket a la IP local de la Roku. Devuelve el cuerpo. */
-    private fun request(context: Context, ip: String, method: String, path: String): String {
+    private fun request(
+        context: Context,
+        ip: String,
+        method: String,
+        path: String,
+        port: Int = PORT,
+        body: String = "",
+        connectTimeout: Int = 3000,
+    ): String {
         if (!isLocalIpv4(ip)) throw RokuException("Solo se permiten direcciones de la red local")
         Socket().use { s ->
             lan(context)?.bindSocket(s)
             try {
-                s.connect(InetSocketAddress(ip, PORT), 3000)
+                s.connect(InetSocketAddress(ip, port), connectTimeout)
             } catch (e: java.net.SocketTimeoutException) {
-                throw RokuException(noAnswer(ip))
+                throw RokuException(noAnswer(ip), RokuException.UNREACHABLE)
             } catch (e: java.net.NoRouteToHostException) {
-                throw RokuException(noAnswer(ip))
+                throw RokuException(noAnswer(ip), RokuException.UNREACHABLE)
             } catch (e: java.net.ConnectException) {
-                throw RokuException(
-                    "La Roku ($ip) rechaza la conexión. En la Roku: Configuración → Sistema → Configuración avanzada " +
-                        "del sistema → Control por aplicaciones móviles → Acceso a la red: «Predeterminado» o «Permisivo»."
-                )
+                // ECONNREFUSED: la tele contesta, pero ese puerto está cerrado. Otros fallos de
+                // conexión (red caída, EHOSTUNREACH) se tratan como «no contesta».
+                if (e.message?.contains("ECONNREFUSED") == true || e.message?.contains("refused", ignoreCase = true) == true) {
+                    throw RokuException(refused(ip), RokuException.REFUSED)
+                }
+                throw RokuException(noAnswer(ip), RokuException.UNREACHABLE)
+            } catch (e: java.net.SocketException) {
+                throw RokuException(noAnswer(ip), RokuException.UNREACHABLE)
             }
             s.soTimeout = 6000
-            val head = "$method $path HTTP/1.1\r\nHost: $ip:$PORT\r\nUser-Agent: YTClean\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            s.getOutputStream().apply { write(head.toByteArray(Charsets.UTF_8)); flush() }
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            val type = if (bytes.isNotEmpty()) "Content-Type: application/x-www-form-urlencoded\r\n" else ""
+            val head = "$method $path HTTP/1.1\r\nHost: $ip:$port\r\nUser-Agent: YTClean\r\n$type" +
+                "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+            s.getOutputStream().apply { write(head.toByteArray(Charsets.UTF_8)); write(bytes); flush() }
             val raw = s.getInputStream().readBytes().toString(Charsets.UTF_8)
             val status = Regex("^HTTP/1\\.[01] (\\d{3})").find(raw)?.groupValues?.get(1)?.toInt() ?: throw RokuException("Respuesta no válida de la Roku")
             if (status !in 200..299) {
                 throw RokuException(
                     when (status) {
-                        403 -> "La Roku no acepta control desde el teléfono. En la Roku: Configuración → Sistema → Configuración avanzada del sistema → Control por aplicaciones móviles → Acceso a la red: «Predeterminado» o «Permisivo»."
+                        403 -> "La Roku no acepta esa orden desde el teléfono. En la Roku: Configuración → Sistema → Configuración avanzada del sistema → Control por aplicaciones móviles → Acceso a la red: «Activado» (en versiones anteriores, «Predeterminado» o «Permisivo»; «Limitado» no permite pulsar teclas)."
                         404 -> "La Roku no tiene esa aplicación o función (¿está instalada YouTube?)."
                         else -> "La Roku respondió con el error $status"
                     },
