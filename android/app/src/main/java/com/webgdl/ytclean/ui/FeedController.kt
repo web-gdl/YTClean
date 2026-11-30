@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 /** Carga una [Feed] en una lista con paginación al desplazarse. */
 class FeedController(
     private val scope: LifecycleCoroutineScope,
-    list: RecyclerView,
+    private val list: RecyclerView,
     private val progress: View,
     private val message: TextView,
     /** Texto cuando no hay resultados (la búsqueda lo cambia según los filtros). */
@@ -46,7 +46,10 @@ class FeedController(
     /** Vídeos cargados hasta ahora. */
     val loaded: List<VideoItem> get() = items
     private var job: Job? = null
+    private var moreJob: Job? = null
     private var loadingMore = false
+    /** Páginas pedidas solas porque la lista no llenaba la pantalla (con tope). */
+    private var autoLoads = 0
 
     init {
         // 1 columna en el teléfono; cuadrícula en pantallas anchas (res/values-w900dp-h480dp).
@@ -57,6 +60,8 @@ class FeedController(
 
     fun show(newFeed: Feed) {
         job?.cancel()
+        moreJob?.cancel()
+        autoLoads = 0
         feed = newFeed
         items = emptyList()
         adapter.submitList(items)
@@ -67,8 +72,9 @@ class FeedController(
             try {
                 val first = withContext(Dispatchers.IO) { newFeed.first() }
                 items = first
-                adapter.submitList(items)
-                if (first.isEmpty()) showMessage(emptyText)
+                adapter.submitList(items) { fillScreen() }
+                if (first.isEmpty() && !newFeed.hasMore) showMessage(emptyText)
+                if (first.isEmpty() && newFeed.hasMore) loadMore()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 showMessage(errorMessage(e))
@@ -80,6 +86,8 @@ class FeedController(
 
     fun showItems(list: List<VideoItem>) {
         job?.cancel()
+        moreJob?.cancel()
+        loadingMore = false
         feed = null
         items = list
         adapter.submitList(list)
@@ -90,20 +98,33 @@ class FeedController(
         val f = feed ?: return
         if (loadingMore || !f.hasMore) return
         loadingMore = true
-        scope.launch {
+        moreJob = scope.launch {
             try {
                 val more = withContext(Dispatchers.IO) { f.next() }
                 if (feed === f) {
                     val seen = items.map { it.url }.toHashSet()
                     items = items + more.filter { seen.add(it.url) }
-                    adapter.submitList(items)
+                    adapter.submitList(items) { fillScreen() }
+                    if (items.isEmpty() && !f.hasMore) showMessage(emptyText)
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
             } finally {
-                loadingMore = false
+                if (feed === f) loadingMore = false
             }
         }
+    }
+
+    /**
+     * Si la lista no llega a desplazarse (pocos resultados tras un filtro), no habría
+     * gesto que pidiera la página siguiente: se pide sola, hasta 5 veces por búsqueda.
+     */
+    private fun fillScreen() {
+        val f = feed ?: return
+        if (!f.hasMore || loadingMore || autoLoads >= 5) return
+        if (list.canScrollVertically(1)) return
+        autoLoads++
+        loadMore()
     }
 
     private fun showMessage(text: String) {

@@ -191,7 +191,14 @@ class MainActivity : AppCompatActivity() {
         b.suggestList.adapter = suggestAdapter
         onBackPressedDispatcher.addCallback(this, closeSuggestions)
         b.searchInput.setOnFocusChangeListener { _, focused ->
-            if (focused) updateSuggestions(b.searchInput.text?.toString().orEmpty()) else hideSuggestions()
+            if (focused) updateSuggestions(b.searchInput.text?.toString().orEmpty())
+        }
+        // El panel se cierra cuando el foco sale del buscador y del propio panel (con el
+        // D-pad el foco baja a sus filas, y entonces debe seguir abierto).
+        b.root.viewTreeObserver.addOnGlobalFocusChangeListener { _, now ->
+            if (b.suggestList.visibility != View.VISIBLE) return@addOnGlobalFocusChangeListener
+            val inside = now != null && (now === b.searchInput || isInside(now, b.suggestList))
+            if (!inside) hideSuggestions()
         }
     }
 
@@ -222,15 +229,30 @@ class MainActivity : AppCompatActivity() {
         var rows = suggestionRows(recents, fromYoutube, q)
         if (q.isEmpty() && rows.isNotEmpty()) rows = listOf(SuggestionRow(getString(R.string.search_recent_title), SuggestionRow.HEADER)) + rows
         suggestAdapter.submitList(rows)
-        val show = b.searchInput.hasFocus() && rows.isNotEmpty()
+        val show = (b.searchInput.hasFocus() || b.suggestList.hasFocus()) && rows.isNotEmpty()
+        setSuggestionsVisible(show)
+    }
+
+    /** Con el panel abierto, la lista de vídeos de debajo no recibe el foco del D-pad. */
+    private fun setSuggestionsVisible(show: Boolean) {
         b.suggestList.visibility = if (show) View.VISIBLE else View.GONE
+        b.list.descendantFocusability = if (show) android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        else android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
         closeSuggestions.isEnabled = show
+    }
+
+    private fun isInside(view: View, parent: View): Boolean {
+        var v: View? = view
+        while (v != null) {
+            if (v === parent) return true
+            v = v.parent as? View
+        }
+        return false
     }
 
     private fun hideSuggestions() {
         suggestJob?.cancel()
-        b.suggestList.visibility = View.GONE
-        closeSuggestions.isEnabled = false
+        setSuggestionsVisible(false)
     }
 
     // ---- filtros ----

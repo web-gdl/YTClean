@@ -252,6 +252,8 @@ object Yt {
                     out = out + keep(page())
                     pages++
                 }
+                // Sin más páginas: las siguientes romperían el orden por fecha.
+                token = null
                 return SearchFilters.sortByAge(out.distinctBy { it.url })
             }
             return fill(out)
@@ -259,8 +261,7 @@ object Yt {
 
         override fun next(): List<VideoItem> {
             if (token == null) return emptyList()
-            val out = fill(keep(page()))
-            return if (filters.sortsByAge) SearchFilters.sortByAge(out) else out
+            return fill(keep(page()))
         }
 
         private fun page(): List<VideoItem> {
