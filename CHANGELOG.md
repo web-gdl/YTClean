@@ -1,5 +1,13 @@
 # Historial de cambios
 
+## 0.11.0 — 2026-11-30
+
+- Android, **Enviar a Roku → YT Clean para Roku**: si la Roku tiene instalada [YT Clean para Roku](https://github.com/web-gdl/RokuYTclean), aparece como primera opción («sin anuncios»). Con la app abierta en la tele el vídeo va directo a ella (su servidor en el puerto 9087), sin depender del control por apps móviles de la Roku; con la app cerrada, la Roku la abre (ECP `launch/dev`). La tele sigue desde el punto en que iba el vídeo en el teléfono (salvo directos o cerca del final).
+- **Corregido**: si la Roku no respondía (por ejemplo, porque cambió de IP), «Enviar a Roku» mostraba un error técnico cortado («failed to connect to … port 8060 …»). Ahora:
+  - si la IP guardada ya no responde, la busca de nuevo en la Wi-Fi (YT Clean abierta o la Roku con el mismo nombre) y actualiza la IP guardada;
+  - comprueba la Roku antes de mostrar las opciones y solo ofrece las que puede usar (la app de YouTube y el reproductor de la Roku necesitan el control por apps móviles);
+  - si nada funciona, explica en un diálogo qué revisar: tele encendida, misma Wi-Fi, IP nueva o el ajuste **Control por aplicaciones móviles → Acceso a la red: «Activado»** (Roku OS 14.1+; «Limitado» no permite pulsar teclas).
+
 ## 0.10.0 — 2026-11-15
 
 - Android: **«Vistos recientemente» en la pantalla de inicio**. Al abrir la app se muestran debajo del buscador los últimos 30 vídeos reproducidos (cuadrícula en el autoestéreo), con «Ver todo» para el historial completo. Al buscar se sustituyen por los resultados y vuelven al borrar el texto del buscador.

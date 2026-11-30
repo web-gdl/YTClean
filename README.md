@@ -10,7 +10,7 @@
   &nbsp;·&nbsp; Android 7.0 o superior
 </p>
 
-**Última versión: 0.10.0** (15-nov-2026) · **vistos recientemente** al abrir la app. Versiones anteriores: **enviar el vídeo a una Roku** (0.9.x), apertura de cualquier enlace de YouTube (0.8.1) y **MP3** de vídeos y listas (0.8.0). Ver [novedades](#novedades).
+**Última versión: 0.11.0** (30-nov-2026) · **Enviar a Roku** con [YT Clean para Roku](https://github.com/web-gdl/RokuYTclean) (sin anuncios) y más fiable: encuentra la tele si cambió de IP y explica qué ajustar si no responde. Versiones anteriores: **vistos recientemente** al abrir la app (0.10.0), **enviar el vídeo a una Roku** (0.9.x), apertura de cualquier enlace de YouTube (0.8.1) y **MP3** de vídeos y listas (0.8.0). Ver [novedades](#novedades).
 
 > Las imágenes son ilustraciones de la interfaz con contenido de ejemplo (títulos y canales inventados), no capturas de vídeos reales.
 
@@ -27,7 +27,7 @@
 | ⬇ **Descargas** | Audio (M4A) o vídeo MP4 en la calidad elegida, a `Descargas/YTClean`. |
 | 🎵 **MP3** | Convierte vídeos o **listas enteras** a MP3 en el teléfono (LAME), con título, artista, álbum y portada, en `Música/YTClean`. |
 | 🚫 **Shorts** | Ocultos por defecto; se pueden mostrar desde Ajustes. |
-| 📺 **Enviar a Roku** | Manda el vídeo a una Smart TV o reproductor Roku de tu Wi-Fi: en su app de YouTube o, sin anuncios, con el reproductor de la Roku (experimental). |
+| 📺 **Enviar a Roku** | Manda el vídeo a una Smart TV o reproductor Roku de tu Wi-Fi: a [YT Clean para Roku](https://github.com/web-gdl/RokuYTclean) (sin anuncios), a su app de YouTube o, experimental, a su reproductor. |
 | 🔗 **Enlaces** | Abre cualquier enlace de YouTube (youtube.com, youtu.be, m./music.youtube.com…): vídeos, Shorts, listas, canales y búsquedas. Se puede dejar como app predeterminada para esos enlaces. |
 | 🚗 **Autoestéreo** | Diseño propio para pantallas anchas como los alps 8227L (1024×600): navegación lateral, cuadrícula y reproductor en dos paneles. |
 | 🌍 **País o región** | Elige de qué país es el contenido que te muestra YouTube (automático por defecto). |
@@ -55,6 +55,7 @@ En pantallas anchas en horizontal la app cambia sola de diseño: riel de navegac
 
 | Versión | Cambios |
 |---|---|
+| **0.11.0** | **Enviar a Roku → YT Clean para Roku** (sin anuncios, sigue en el mismo punto). Si la Roku cambió de IP la vuelve a encontrar; con YT Clean abierta en la tele no depende del control por apps móviles; errores explicados en un diálogo. |
 | **0.10.0** | **Vistos recientemente** en la pantalla de inicio; historial activado por defecto (solo en el teléfono). |
 | **0.9.1** | Enviar a Roku entra solo como **invitado** en YouTube de la Roku cuando pide «Agregar una cuenta». |
 | **0.9.0** | **Enviar a Roku** (app de YouTube de la Roku o, sin anuncios, su reproductor; experimental), con búsqueda en la Wi-Fi o IP manual. |
